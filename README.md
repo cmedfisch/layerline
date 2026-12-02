@@ -6,7 +6,9 @@ Layerline turns a 3D car mesh into a layered sculpture you can 3D print. Set the
 
 ## Run it
 
-Open [index.html](index.html) on GitHub, click **Download raw file**, and open the saved file in a current browser. The app is a self-contained HTML file. Import, preview, and export run offline, and imported meshes stay on your device.
+Open [Layerline in your browser](https://cmedfisch.github.io/layerline/). Imported meshes stay on your device.
+
+For offline use, open [index.html](index.html) on GitHub, click **Download raw file**, and open the saved file in a current browser. The self-contained app can import, preview, and export offline.
 
 If you prefer a local URL, clone the repository and start a local server with Python 3.
 
