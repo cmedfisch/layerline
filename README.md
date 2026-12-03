@@ -33,12 +33,16 @@ Import supports files up to 32 MB with up to 500,000 triangles. Start with a mes
 
 ## Export for printing
 
+Every fin is solid from its outline down to the base. This fills gaps beneath raised details such as spoilers so the fins print from the plate upward.
+
 - **Export 3MF** for two colors in Bambu Studio. Add the file to your plate, expand the model under **Objects**, and check that **Base** and **Car** use different filaments. Match those filaments to the spools loaded in your AMS.
 - **Export STL** for one fused mesh containing the car and base. The STL has no color assignments.
 
 ## Build from source
 
 The repository includes a ready-to-run `index.html`. After editing the source, run `node scripts/build.mjs` from the repository root to regenerate it.
+
+Run `node --test` to check that the example fins start on the base for both export formats.
 
 ## Example mesh credits
 

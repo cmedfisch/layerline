@@ -250,11 +250,7 @@ function vehicleCutSegments(source, plane, maximumSegments) {
         if (segments.length >= maximumSegments) {
           throw new Error('This mesh is too complex to slice. Try a simplified vehicle mesh.');
         }
-        const dx = oriented[i + 3] - oriented[i];
-        const dy = oriented[i + 4] - oriented[i + 1];
-        const direction = Math.sign(dx * (oriented[i + 7] - oriented[i + 1])
-          - dy * (oriented[i + 6] - oriented[i]));
-        const segment = firstY <= y ? [firstY, firstZ, y, z, direction] : [y, z, firstY, firstZ, direction];
+        const segment = firstY <= y ? [firstY, firstZ, y, z] : [y, z, firstY, firstZ];
         segments.push(segment);
       }
     }
@@ -289,77 +285,21 @@ function vehicleSectionBands(segments, length) {
   });
 }
 
-function fillVehicleSectionGaps(top, bottom) {
+function fillVehicleSectionGaps(top) {
   let first = 0;
   while (first < top.length && !Number.isFinite(top[first])) first += 1;
   if (first === top.length) throw new Error('A vehicle section could not be sampled.');
-  for (let i = 0; i < first; i += 1) {
-    top[i] = top[first];
-    bottom[i] = bottom[first];
-  }
+  top.fill(top[first], 0, first);
   while (first < top.length - 1) {
     let next = first + 1;
     while (next < top.length && !Number.isFinite(top[next])) next += 1;
     const endpoint = Math.min(next, top.length - 1);
     const endTop = next < top.length ? top[next] : top[first];
-    const endBottom = next < top.length ? bottom[next] : bottom[first];
     for (let i = first + 1; i <= endpoint; i += 1) {
       const fraction = (i - first) / (endpoint - first);
       top[i] = top[first] + fraction * (endTop - top[first]);
-      bottom[i] = bottom[first] + fraction * (endBottom - bottom[first]);
     }
     first = endpoint;
-  }
-}
-
-function retainVehicleOpening(samples, intersections, length, lift) {
-  const minGap = length * .012;
-  const maxGap = length * .073;
-  const margin = length * .00165;
-  let best = [];
-  let bestArea = 0;
-  let current = [];
-  let area = 0;
-  for (let i = 0; i < samples.length; i += 1) {
-    // Rising out of one solid and entering the next defines an exterior void.
-    // Keep a broad, coherent opening such as one under a raised rear wing.
-    const levels = intersections[i].sort((a, b) => a[0] - b[0]);
-    const hits = [];
-    for (let j = 1; j < levels.length; j += 1) {
-      const [exit, lowerSign] = levels[j - 1];
-      const [entry, upperSign] = levels[j];
-      if (lowerSign <= 0 || upperSign >= 0) continue;
-      const lo = Math.max(exit + lift, samples[i].bottom + margin);
-      const hi = Math.min(entry + lift, samples[i].top - margin);
-      // A tall or deeply buried cavity is usually the hollow source body.
-      if (hi - lo > minGap && hi - lo <= maxGap && samples[i].top - hi < length * .047) {
-        hits.push({ index: i, lo, hi });
-      }
-    }
-    const previous = current.at(-1);
-    const aligned = previous ? hits.filter((hit) => Math.abs(hit.lo + hit.hi - previous.lo - previous.hi)
-      <= Math.max(length * .025, previous.hi - previous.lo)) : hits;
-    if (!aligned.length || i === 0 || i === samples.length - 1) {
-      if (current.length >= 5 && samples[current.at(-1).index].y - samples[current[0].index].y >= length * .07
-        && area > bestArea) {
-        best = current;
-        bestArea = area;
-      }
-      current = [];
-      area = 0;
-      continue;
-    }
-    const hit = aligned.reduce((largest, candidate) =>
-      candidate.hi - candidate.lo > largest.hi - largest.lo ? candidate : largest
-    );
-    current.push(hit);
-    area += hit.hi - hit.lo;
-  }
-  for (let i = 0; i < best.length; i += 1) {
-    const { index, lo, hi } = best[i];
-    const center = (lo + hi) / 2;
-    const edge = i === 0 || i === best.length - 1;
-    samples[index].opening = edge ? [center, center] : [lo, hi];
   }
 }
 
@@ -383,8 +323,6 @@ function visibleVehicleProfiles(points, cutoff, minWidth) {
     return {
       y: a.y + (b.y - a.y) * fraction,
       top: cutoff,
-      bottom: a.bottom + (b.bottom - a.bottom) * fraction,
-      intersections: [],
     };
   }
 
@@ -409,71 +347,41 @@ function visibleVehicleProfiles(points, cutoff, minWidth) {
   return profiles;
 }
 
-function mountVehicleProfile(profile, length, base, lift, sinkDepth, minThickness, preserveRearOpening) {
-  // The underside tapers to a center foot and joins the plate anywhere the
-  // original outline has been sunk through its top.
-  const intervals = profile.length - 1;
-  const width = profile.at(-1).y - profile[0].y;
-  const supported = width < length * .025 ? .66 : .24;
-  const begin = Math.floor(intervals * (1 - supported) / 2);
-  const end = intervals - begin;
-  const taper = Math.max(1, Math.round(intervals * .16));
-  const samples = profile.map(({ y, top, bottom }, i) => {
-    const distance = Math.max(begin - i, i - end, 0);
-    const fraction = Math.min(1, distance / taper);
-    const bottomZ = base + Math.max(0, (bottom + lift) * fraction);
-    return { y, top: Math.max(bottomZ + minThickness, top + base + lift), bottom: bottomZ };
-  });
-  if (sinkDepth > 0) {
-    // A point or hairline alone is not a printable seam. Snap the seam
-    // vertices together and lift any isolated contact above the plate.
-    const touching = samples.map((sample) => sample.bottom - base < .005);
-    for (let i = 0; i < samples.length; i += 1) {
-      if (touching[i]) samples[i].bottom = touching[i - 1] || touching[i + 1] ? base : base + .005;
-    }
-  }
-  const contacts = samples.slice(1).map((sample, i) => sample.bottom === base && samples[i].bottom === base);
-  if (preserveRearOpening) retainVehicleOpening(samples, profile.map((sample) => sample.intersections), length, base + lift);
-  return { samples, contacts };
-}
-
-function sampleVehicleBand(segments, length, base, widthResolution, preserveRearOpening, sinkDepth) {
+function sampleVehicleBand(segments, length, base, widthResolution, sinkDepth) {
   const left = segments[0][0];
   const right = segments.reduce((max, segment) => Math.max(max, segment[2]), -Infinity);
   const width = right - left;
   const intervals = importedClamp(Math.ceil(width / widthResolution), 10, 160);
   const top = Array(intervals + 1).fill(-Infinity);
-  const bottom = Array(intervals + 1).fill(Infinity);
-  const intersections = preserveRearOpening ? Array.from({ length: intervals + 1 }, () => []) : null;
   const step = width / intervals;
   const epsilon = 1e-7;
 
-  for (const [y0, z0, y1, z1, direction] of segments) {
+  for (const [y0, z0, y1, z1] of segments) {
     const first = Math.max(0, Math.ceil((y0 - left) / step - epsilon));
     const last = Math.min(intervals, Math.floor((y1 - left) / step + epsilon));
     for (let i = first; i <= last; i += 1) {
       const y = left + i * step;
       if (y1 - y0 < step * 1e-5) {
         top[i] = Math.max(top[i], z0, z1);
-        bottom[i] = Math.min(bottom[i], z0, z1);
       } else {
         const fraction = importedClamp((y - y0) / (y1 - y0), 0, 1);
         const z = z0 + fraction * (z1 - z0);
         top[i] = Math.max(top[i], z);
-        bottom[i] = Math.min(bottom[i], z);
-        if (direction && intersections) intersections[i].push([z, direction]);
       }
     }
   }
-  fillVehicleSectionGaps(top, bottom);
+  fillVehicleSectionGaps(top);
 
+  // Each retained upper profile is solid down to the plate. This keeps
+  // undersides and holes in the source from creating elevated print islands.
   const lift = Math.max(.14, length * .0016) - sinkDepth;
   const minSectionThickness = Math.max(.12, length * .0013);
-  const profile = top.map((z, i) => ({ y: left + i * step, top: z, bottom: bottom[i], intersections: intersections?.[i] }));
+  const profile = top.map((z, i) => ({ y: left + i * step, top: z }));
   const profiles = sinkDepth ? visibleVehicleProfiles(profile, minSectionThickness - lift, Math.max(.36, length * .0045)) : [profile];
-  return profiles.map((visible) => mountVehicleProfile(
-    visible, length, base, lift, sinkDepth, minSectionThickness, preserveRearOpening,
-  ));
+  return profiles.map((visible) => visible.map(({ y, top: z }) => ({
+    y,
+    top: base + Math.max(z + lift, minSectionThickness),
+  })));
 }
 
 function importedFaceNormal(a, b, c) {
@@ -550,22 +458,21 @@ function cutPoint(x, y, z) {
   return [Math.fround(x), Math.fround(y), Math.fround(z)];
 }
 
-function importedBaseRow(x, base, halfLength, halfWidth, radius, bands = []) {
+function importedBaseRow(x, base, halfLength, halfWidth, radius, profiles = []) {
   const corner = Math.max(0, Math.abs(x) - halfLength + radius);
   const edge = halfWidth - radius + Math.sqrt(Math.max(0, radius ** 2 - corner ** 2));
   const columns = [-edge];
   const covered = new Set();
-  for (const { samples, contacts } of bands) {
-    for (let i = 0; i < samples.length; i += 1) {
-      if (!contacts[i] && !contacts[i - 1]) continue;
-      if (contacts[i]) covered.add(columns.length);
-      columns.push(samples[i].y);
+  for (const profile of profiles) {
+    for (let i = 0; i < profile.length; i += 1) {
+      if (i < profile.length - 1) covered.add(columns.length);
+      columns.push(profile[i].y);
     }
   }
   columns.push(edge);
   return {
     top: columns.map((y) => cutPoint(x, y, base)),
-    bottom: columns.map((y) => cutPoint(x, y, 0)),
+    bottom: [cutPoint(x, -edge, 0), cutPoint(x, edge, 0)],
     covered,
   };
 }
@@ -609,55 +516,18 @@ function capImportedBase(surface, row, color, reverse) {
   }
 }
 
-function buildImportedFin(surface, band, start, end, color) {
-  const { samples, contacts } = band;
-  const aTop = samples.map(({ y, top }) => cutPoint(start, y, top));
-  const bTop = samples.map(({ y, top }) => cutPoint(end, y, top));
-  const aBottom = samples.map(({ y, bottom }) => cutPoint(start, y, bottom));
-  const bBottom = samples.map(({ y, bottom }) => cutPoint(end, y, bottom));
-  const aOpening = samples.map(({ y, opening }) => opening?.map((z) => cutPoint(start, y, z)));
-  const bOpening = samples.map(({ y, opening }) => opening?.map((z) => cutPoint(end, y, z)));
+function buildImportedFin(surface, profile, start, end, base, color) {
+  const aTop = profile.map(({ y, top }) => cutPoint(start, y, top));
+  const bTop = profile.map(({ y, top }) => cutPoint(end, y, top));
+  const aBottom = profile.map(({ y }) => cutPoint(start, y, base));
+  const bBottom = profile.map(({ y }) => cutPoint(end, y, base));
 
-  function capStrip(lower, upper, opening, i, front) {
-    const j = i + 1;
-    const face = (a, b, c) => front
-      ? surface.face(a, b, c, color)
-      : surface.face(a, c, b, color);
-    const quad = (a, b, c, d) => {
-      face(a, b, c);
-      face(a, c, d);
-    };
-
-    if (opening[i] && opening[j]) {
-      quad(lower[i], lower[j], opening[j][0], opening[i][0]);
-      quad(opening[i][1], opening[j][1], upper[j], upper[i]);
-    } else if (opening[i]) {
-      face(lower[i], lower[j], opening[i][0]);
-      face(opening[i][0], lower[j], upper[j]);
-      face(opening[i][0], upper[j], upper[i]);
-    } else if (opening[j]) {
-      face(lower[i], lower[j], opening[j][0]);
-      face(lower[i], opening[j][0], upper[i]);
-      face(upper[i], opening[j][0], upper[j]);
-    } else {
-      quad(lower[i], lower[j], upper[j], upper[i]);
-    }
-  }
-
-  for (let i = 0; i < samples.length - 1; i += 1) {
+  for (let i = 0; i < profile.length - 1; i += 1) {
     surface.quad(aTop[i], bTop[i], bTop[i + 1], aTop[i + 1], color);
-    capStrip(aBottom, aTop, aOpening, i, false);
-    capStrip(bBottom, bTop, bOpening, i, true);
-    if (contacts[i]) {
-      // Match the base cap diagonal with opposite winding at each contact.
-      surface.contactQuad?.(aBottom[i], aBottom[i + 1], bBottom[i + 1], bBottom[i], color);
-    } else {
-      surface.quad(aBottom[i], aBottom[i + 1], bBottom[i + 1], bBottom[i], color);
-    }
-    if (aOpening[i] && aOpening[i + 1]) {
-      surface.quad(aOpening[i][0], bOpening[i][0], bOpening[i + 1][0], aOpening[i + 1][0], color);
-      surface.quad(aOpening[i][1], aOpening[i + 1][1], bOpening[i + 1][1], bOpening[i][1], color);
-    }
+    surface.quad(aBottom[i], aTop[i], aTop[i + 1], aBottom[i + 1], color);
+    surface.quad(bBottom[i], bBottom[i + 1], bTop[i + 1], bTop[i], color);
+    // The separate car part needs the reverse of the base's seam face.
+    surface.contactQuad?.(aBottom[i], aBottom[i + 1], bBottom[i + 1], bBottom[i], color);
   }
   surface.quad(aBottom[0], bBottom[0], bTop[0], aTop[0], color);
   surface.quad(aBottom.at(-1), aTop.at(-1), bTop.at(-1), bBottom.at(-1), color);
@@ -713,12 +583,12 @@ export function generateImportedCarMesh(vehicle, options = {}) {
     const bands = vehicleSectionBands(segments, length);
     if (bands.length === 0) continue;
     const sampled = bands.flatMap((band) => sampleVehicleBand(
-      band, length, baseThickness, widthResolution, plane < -length * .30, sinkDepth,
+      band, length, baseThickness, widthResolution, sinkDepth,
     ));
     if (sampled.length === 0) continue;
     nextRow(row(start, sampled));
     nextRow(row(end, sampled), true);
-    for (const band of sampled) buildImportedFin(carSurface, band, start, end, bodyColor);
+    for (const profile of sampled) buildImportedFin(carSurface, profile, start, end, baseThickness, bodyColor);
     layerCount += 1;
   }
 
