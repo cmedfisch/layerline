@@ -1,27 +1,19 @@
 import { MESH_LIBRARY } from './mesh-library.mjs';
 import { createStage } from './renderer.mjs';
-import { MIN_SCULPTURE_LENGTH, MAX_SCULPTURE_LENGTH, MAX_VEHICLE_FILE_BYTES, parseVehicleMesh, generateImportedCarMesh, createSourcePreview } from './mesh-import.mjs';
+import { MAX_VEHICLE_FILE_BYTES, parseVehicleMesh, generateImportedCarMesh, createSourcePreview } from './mesh-import.mjs';
 import { parseVehicleGLB } from './mesh-glb.mjs';
 import { decodeLibraryMesh, getBinarySTL } from './mesh-codec.mjs';
 import { getThreeMF } from './mesh-3mf.mjs';
 
 const byId = (id) => document.getElementById(id);
 const formatMeasure = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
-const formatCarLength = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
-const exampleLengths = new Map([
-  ['porsche-930', 4291],
-  ['bmw-m3-e30', 4345],
-  ['honda-civic-eg6', 4070],
-  ['tesla-model-3-2024', 4720],
-]);
+const formatInches = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
 const meshStatus = byId('mesh-status');
 const canvas = byId('car-canvas');
 const styles = [...document.querySelectorAll('[name="sculpture-style"]')];
 const scaleInput = byId('car-scale');
-const fullSizeInput = byId('full-size-length');
 const labelInput = byId('base-text');
 const layersInput = byId('layer-count');
-const lengthInput = byId('length');
 const sinkDepthInput = byId('sink-depth');
 const exportButton = byId('export-stl');
 const exportThreeMFButton = byId('export-3mf');
@@ -57,49 +49,30 @@ function report(message, state) {
 function updateButtons() {
   exportButton.disabled = !sculpture || exporting || loading;
   exportThreeMFButton.disabled = exportButton.disabled;
-  sourceButton.disabled = !stage || !current || loading || Boolean(getPrintSetup().error);
+  sourceButton.disabled = !stage || !current || loading;
 }
 
 function getPrintSetup() {
   const style = styles.find((input) => input.checked).value;
-  const isCustom = scaleInput.value === 'custom';
-  const length = isCustom ? Number(lengthInput.value) : fullSizeInput.valueAsNumber / Number(scaleInput.value);
-  const hasFullSize = Number.isFinite(length) && length > 0;
-  const inRange = length >= MIN_SCULPTURE_LENGTH && length <= MAX_SCULPTURE_LENGTH;
-  let error = '';
-  if (!hasFullSize) error = 'Enter the real car’s bumper-to-bumper length in millimeters.';
-  else if (!inRange) {
-    const result = formatCarLength.format(length);
-    error = `This scale makes a ${result} mm car. Choose a scale that gives a car length of ${MIN_SCULPTURE_LENGTH} to ${MAX_SCULPTURE_LENGTH} mm.`;
-  }
-  return { style, isCustom, length, error };
+  const length = Number(scaleInput.selectedOptions[0].dataset.length);
+  return { style, length };
 }
 
 function updatePrintSetup() {
-  const { style, isCustom, length, error } = getPrintSetup();
+  const { style, length } = getPrintSetup();
   const solid = style === 'solid';
   byId('layer-count-field').hidden = solid;
   byId('sculpture-style-help').textContent = solid
     ? 'A continuous car silhouette rising from the base.'
     : 'Individual slices with gaps between them.';
-  byId('custom-length-field').hidden = !isCustom;
-  byId('full-size-field').hidden = isCustom;
-  const scaleReadout = byId('scale-value');
-  scaleReadout.hidden = isCustom || Boolean(error);
-  scaleReadout.value = scaleReadout.hidden ? '' : `${formatCarLength.format(length)} mm · ${formatCarLength.format(length / 25.4)} in`;
-  const fullSizeHelp = byId('full-size-help');
-  fullSizeHelp.dataset.state = error && fullSizeInput.value ? 'error' : '';
-  fullSizeHelp.textContent = error || 'Bumper-to-bumper length of the real car.';
-  fullSizeInput.setAttribute('aria-invalid', String(Boolean(error && fullSizeInput.value)));
-  updateRangeLabels(error ? Number(lengthInput.value) : length);
-  return error;
+  byId('scale-value').value = `${length} mm · ${formatInches.format(length / 25.4)} in`;
+  updateRangeLabels(length);
 }
 
 function updateRangeLabels(length) {
   layersInput.max = String(Math.min(64, Math.floor(length / 1.42)));
-  layersInput.min = String(Math.min(18, Number(layersInput.max)));
   layersInput.value = String(Math.min(requestedLayerCount, Number(layersInput.max)));
-  for (const input of [lengthInput, layersInput, sinkDepthInput]) {
+  for (const input of [layersInput, sinkDepthInput]) {
     const span = Number(input.max) - Number(input.min);
     const progress = span > 0 ? (Number(input.value) - Number(input.min)) / span : 0;
     input.style.setProperty('--range-fill', `${(100 * progress).toFixed(2)}%`);
@@ -108,10 +81,8 @@ function updateRangeLabels(length) {
 }
 
 function optionsForMesh(quality = 'preview') {
-  const setup = getPrintSetup();
   return {
-    length: setup.error ? Number(lengthInput.value) : setup.length,
-    style: setup.style,
+    ...getPrintSetup(),
     labelText: labelInput.value.trim(),
     layerCount: Number(layersInput.value),
     sinkDepth: Number(sinkDepthInput.value),
@@ -172,23 +143,11 @@ function buildSculpture() {
 }
 
 function scheduleSculpture() {
-  const scaleError = updatePrintSetup();
+  updatePrintSetup();
   sculpture = null;
   sourcePreview = null;
   clearTimeout(buildTimeout);
   if (!current || loading) return;
-  if (scaleError) {
-    byId('model-dimensions').textContent = 'Set car length';
-    showSource = true;
-    try {
-      showStageMesh();
-      report(scaleError, 'error');
-    } catch (error) {
-      report(error.message, 'error');
-    }
-    updateButtons();
-    return;
-  }
   report('Building the sculpture…', 'busy');
   updateButtons();
   buildTimeout = setTimeout(buildSculpture, 95);
@@ -235,7 +194,6 @@ function loadFinished(ticket, model) {
   if (ticket !== activeRequest) return;
   loading = false;
   current = model;
-  fullSizeInput.value = exampleLengths.get(model.entry?.id) ?? '';
   if (!hasCustomCarColor) carColorInput.value = model.entry?.color || '#94a3b3';
   sculpture = null;
   sourcePreview = null;
@@ -317,7 +275,7 @@ try {
 for (const button of views) button.addEventListener('click', () => stage?.setView(button.dataset.view));
 byId('reset-view').addEventListener('click', () => stage?.setView('perspective'));
 
-for (const input of [lengthInput, flipLength, flipUp]) {
+for (const input of [flipLength, flipUp]) {
   input.addEventListener('input', scheduleSculpture);
 }
 layersInput.addEventListener('input', () => {
@@ -325,7 +283,7 @@ layersInput.addEventListener('input', () => {
   showSource = false;
   scheduleSculpture();
 });
-for (const input of [...styles, scaleInput, fullSizeInput, labelInput]) {
+for (const input of [...styles, scaleInput, labelInput]) {
   input.addEventListener('input', () => {
     showSource = false;
     scheduleSculpture();
@@ -406,9 +364,8 @@ async function exportSculpture(format) {
     const anchor = document.createElement('a');
     const basename = title.normalize('NFKD').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase();
     anchor.href = url;
-    const length = Number(selected.spec.length.toFixed(2));
     const style = selected.spec.style === 'solid' ? '-solid' : '';
-    anchor.download = `${basename || 'car'}-${length}mm${style}.${format}`;
+    anchor.download = `${basename || 'car'}-${selected.spec.length}mm${style}.${format}`;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();

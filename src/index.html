@@ -87,34 +87,22 @@
         </fieldset>
         <div class="setup-field">
           <div class="slider-label">
-            <label for="car-scale">Car scale</label>
-            <output id="scale-value" for="car-scale full-size-length" hidden></output>
+            <label for="car-scale">Diecast size</label>
+            <output id="scale-value" for="car-scale"></output>
           </div>
           <div class="select-wrap">
-            <select id="car-scale">
-              <option value="custom">Custom length</option>
-              <option value="12">1/12</option>
-              <option value="18">1/18</option>
-              <option value="24">1/24</option>
-              <option value="32">1/32</option>
-              <option value="33">1/33</option>
-              <option value="43">1/43</option>
-              <option value="64">1/64</option>
-              <option value="87">1/87</option>
+            <select id="car-scale" aria-describedby="diecast-size-help">
+              <option value="12" data-length="305">1/12</option>
+              <option value="18" data-length="250">1/18</option>
+              <option value="24" data-length="180">1/24</option>
+              <option value="32" data-length="140">1/32</option>
+              <option value="33" data-length="135">1/33</option>
+              <option value="43" data-length="100">1/43</option>
+              <option value="64" data-length="76" selected>1/64 · Hot Wheels size</option>
+              <option value="87" data-length="50">1/87</option>
             </select>
           </div>
-        </div>
-        <div class="setup-field" id="full-size-field" hidden>
-          <label class="field-label" for="full-size-length">Full-size car length (mm)</label>
-          <input class="text-input" id="full-size-length" type="number" min="1" step="any" inputmode="decimal" placeholder="e.g. 4291" aria-describedby="full-size-help">
-          <p class="field-note" id="full-size-help" aria-live="polite">Enter the real car’s bumper-to-bumper length.</p>
-        </div>
-        <div class="slider-field" id="custom-length-field">
-          <div class="slider-label">
-            <label for="length">Car length</label>
-            <output id="length-value" for="length">88 mm</output>
-          </div>
-          <input id="length" type="range" min="35" max="300" value="88" step="1">
+          <p class="field-note" id="diecast-size-help">Typical diecast length for the car. Print size includes the base.</p>
         </div>
         <div class="slider-field" id="layer-count-field">
           <div class="slider-label">

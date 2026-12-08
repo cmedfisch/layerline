@@ -65,8 +65,8 @@ for (const entry of MESH_LIBRARY) {
 
 test('raised labels remain attached at small and large diecast scales', async () => {
   const cases = [
-    { id: 'honda-civic-eg6', style: 'layered', length: 4070 / 87, labelText: 'Civic SiR' },
-    { id: 'tesla-model-3-2024', style: 'solid', length: 4720 / 12, labelText: 'Model 3' },
+    { id: 'honda-civic-eg6', style: 'layered', length: 50, labelText: 'Civic SiR' },
+    { id: 'tesla-model-3-2024', style: 'solid', length: 305, labelText: 'Model 3' },
   ];
   for (const { id, ...options } of cases) {
     const entry = MESH_LIBRARY.find((model) => model.id === id);
