@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-hPuHISbQ2+XsjJc9ujt6LqbfLQWvAcblQk8de28U8YQ='; style-src 'unsafe-inline'; img-src blob: data:; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-g5wr0kK8iI7DG5OQrX+96tT8+HWC20BcVeUsuUUHndg='; style-src 'unsafe-inline'; img-src blob: data:; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#141820">
   <meta name="description" content="Turn a car's 3D mesh into a print-ready sculpture with divided layers or a solid relief. Export 3MF or STL.">
@@ -443,6 +443,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 
 .text-input { margin-top: 6px; padding-inline: 10px; }
 .text-input::placeholder { color: var(--muted); }
+.text-input[aria-invalid="true"] { border-color: var(--error); }
 .field-optional { color: var(--muted); font-size: 11px; font-weight: 500; }
 .setup-field { margin-top: 12px; }
 .style-field { min-width: 0; padding: 0; margin-inline: 0; border: 0; }
@@ -884,22 +885,22 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
         </fieldset>
         <div class="setup-field">
           <div class="slider-label">
-            <label for="car-scale">Diecast size</label>
-            <output id="scale-value" for="car-scale"></output>
+            <label for="car-scale">Size</label>
+            <output id="scale-value" for="car-scale model-scale"></output>
           </div>
           <div class="select-wrap">
-            <select id="car-scale" aria-describedby="diecast-size-help">
-              <option value="12" data-length="305">1/12</option>
-              <option value="18" data-length="250">1/18</option>
-              <option value="24" data-length="180">1/24</option>
-              <option value="32" data-length="140">1/32</option>
-              <option value="33" data-length="135">1/33</option>
-              <option value="43" data-length="100">1/43</option>
-              <option value="64" data-length="76" selected>1/64 · Hot Wheels size</option>
-              <option value="87" data-length="50">1/87</option>
+            <select id="car-scale" aria-describedby="size-help">
+              <option value="default" selected>Default</option>
+              <option value="hot-wheels">Hot Wheels</option>
+              <option value="custom">Custom</option>
             </select>
           </div>
-          <p class="field-note" id="diecast-size-help">Typical diecast length for the car. Print size includes the base.</p>
+          <p class="field-note" id="size-help">Default matches the original Porsche print length. Print size includes the base.</p>
+        </div>
+        <div class="setup-field" id="custom-scale-field" hidden>
+          <label class="field-label" for="model-scale">Scale (%)</label>
+          <input class="text-input" id="model-scale" type="number" min="1" max="1000" step="any" inputmode="decimal" value="100" required aria-describedby="model-scale-help">
+          <p class="field-note" id="model-scale-help">100% is Default. The car, base, and lettering scale together.</p>
         </div>
         <div class="slider-field" id="layer-count-field">
           <div class="slider-label">
@@ -1604,6 +1605,7 @@ function buildBaseLabel(label, bounds, baseZ, baseSurface, carSurface, baseColor
 const MAX_VEHICLE_FILE_BYTES = 32 * 1024 * 1024;
 const MIN_SCULPTURE_LENGTH = 25;
 const MAX_SCULPTURE_LENGTH = 600;
+const SCULPTURE_PLATE_LENGTH_RATIO = 1.166;
 const MAX_VEHICLE_TRIANGLES = 500_000;
 const MAX_SCULPTURE_TRIANGLES = 180_000;
 const IMPORT_AXES = ['x', 'y', 'z'];
@@ -2237,7 +2239,7 @@ function generateImportedCarMesh(vehicle, options = {}) {
   const baseSurface = importedPartSurface(surface, basePart);
   const carSurface = importedPartSurface(surface, carPart);
   const highQuality = options.quality === 'export';
-  const halfLength = length * .583;
+  const halfLength = length * SCULPTURE_PLATE_LENGTH_RATIO / 2;
   const halfWidth = source.width / 2 + length * .052;
   const radius = Math.min(length * .055, halfWidth * .38);
   const label = createBaseLabel(options.labelText, length);
@@ -2333,6 +2335,17 @@ function generateImportedCarMesh(vehicle, options = {}) {
     sculpture.parts = [{ name: 'Base', ...basePart.build() }, { name: 'Car', ...carPart.build() }];
   }
   return sculpture;
+}
+
+/** Apply the same scale about the print origin to the mesh and its material parts. */
+function scalePrintMesh(mesh, scale) {
+  if (scale === 1) return mesh;
+  for (const { positions, bounds } of [mesh, ...(mesh.parts ?? [])]) {
+    for (let i = 0; i < positions.length; i += 1) positions[i] *= scale;
+    bounds.min = bounds.min.map((value) => value * scale);
+    bounds.max = bounds.max.map((value) => value * scale);
+  }
+  return mesh;
 }
 
 /** Use the same axes and scale to compare the uncut source in the 3D stage. */
@@ -3136,11 +3149,15 @@ function createStage(canvas, onViewChange) {
 // app.mjs
 const byId = (id) => document.getElementById(id);
 const formatMeasure = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
-const formatInches = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+const formatSize = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+// The original 3MF has a 235 mm plate with a uniform 0.382260202 print transform.
+const referenceCarLength = (235 * .382260202) / SCULPTURE_PLATE_LENGTH_RATIO;
+const hotWheelsLength = 76;
 const meshStatus = byId('mesh-status');
 const canvas = byId('car-canvas');
 const styles = [...document.querySelectorAll('[name="sculpture-style"]')];
 const scaleInput = byId('car-scale');
+const customScaleInput = byId('model-scale');
 const labelInput = byId('base-text');
 const layersInput = byId('layer-count');
 const sinkDepthInput = byId('sink-depth');
@@ -3178,34 +3195,44 @@ function report(message, state) {
 function updateButtons() {
   exportButton.disabled = !sculpture || exporting || loading;
   exportThreeMFButton.disabled = exportButton.disabled;
-  sourceButton.disabled = !stage || !current || loading;
+  sourceButton.disabled = !stage || !current || loading || !Number.isFinite(getPrintSetup().scale);
 }
 
 function getPrintSetup() {
   const style = styles.find((input) => input.checked).value;
-  const length = Number(scaleInput.selectedOptions[0].dataset.length);
-  return { style, length };
+  let scale = 1;
+  if (scaleInput.value === 'hot-wheels') scale = hotWheelsLength / referenceCarLength;
+  if (scaleInput.value === 'custom') {
+    scale = customScaleInput.validity.valid ? customScaleInput.valueAsNumber / 100 : NaN;
+  }
+  return { style, length: referenceCarLength, scale };
 }
 
 function updatePrintSetup() {
-  const { style, length } = getPrintSetup();
+  const { style, length, scale } = getPrintSetup();
   const solid = style === 'solid';
   byId('layer-count-field').hidden = solid;
   byId('sculpture-style-help').textContent = solid
     ? 'A continuous car silhouette rising from the base.'
     : 'Individual slices with gaps between them.';
-  byId('scale-value').value = `${length} mm · ${formatInches.format(length / 25.4)} in`;
-  updateRangeLabels(length);
+  const isCustom = scaleInput.value === 'custom';
+  const valid = Number.isFinite(scale);
+  byId('custom-scale-field').hidden = !isCustom;
+  customScaleInput.setAttribute('aria-invalid', String(!valid));
+  const scaledLength = length * scale;
+  byId('scale-value').value = valid ? `${formatSize.format(scaledLength)} mm · ${formatSize.format(scaledLength / 25.4)} in` : '';
+  if (valid) updateRangeLabels(length, scale);
+  return valid;
 }
 
-function updateRangeLabels(length) {
+function updateRangeLabels(length, scale) {
   layersInput.max = String(Math.min(64, Math.floor(length / 1.42)));
   layersInput.value = String(Math.min(requestedLayerCount, Number(layersInput.max)));
   for (const input of [layersInput, sinkDepthInput]) {
     const span = Number(input.max) - Number(input.min);
     const progress = span > 0 ? (Number(input.value) - Number(input.min)) / span : 0;
     input.style.setProperty('--range-fill', `${(100 * progress).toFixed(2)}%`);
-    byId(`${input.id}-value`).value = input === layersInput ? input.value : `${input.value} mm`;
+    byId(`${input.id}-value`).value = input === layersInput ? input.value : `${formatSize.format(Number(input.value) * scale)} mm`;
   }
 }
 
@@ -3238,7 +3265,10 @@ function showStageMesh() {
   syncPreviewMode();
   if (!stage || !current) return;
   if (showSource) {
-    sourcePreview ||= createSourcePreview(current.vehicle, optionsForMesh());
+    if (!sourcePreview) {
+      const spec = optionsForMesh();
+      sourcePreview = scalePrintMesh(createSourcePreview(current.vehicle, spec), spec.scale);
+    }
     stage.setMesh(sourcePreview);
   } else if (sculpture) {
     stage.setMesh(sculpture.mesh);
@@ -3254,12 +3284,13 @@ function buildSculpture() {
     sinkDepthInput.value = String(mesh.sinkDepth);
     sinkDepthInput.disabled = mesh.maxSinkDepth === 0;
     spec.sinkDepth = mesh.sinkDepth;
-    updateRangeLabels(spec.length);
+    updateRangeLabels(spec.length, spec.scale);
+    scalePrintMesh(mesh, spec.scale);
     sculpture = { mesh, spec, current };
     byId('model-dimensions').textContent = mesh.bounds.max
       .map((value, axis) => formatMeasure.format(value - mesh.bounds.min[axis]))
       .join(' × ') + ' mm';
-    const thickness = formatMeasure.format(mesh.layerThickness);
+    const thickness = formatSize.format(mesh.layerThickness * spec.scale);
     const description = spec.style === 'solid' ? 'Solid relief ready' : `${mesh.layerCount} layers, ${thickness} mm thick`;
     report(stage ? description : 'Export ready. Preview unavailable.', 'ready');
     showStageMesh();
@@ -3272,11 +3303,17 @@ function buildSculpture() {
 }
 
 function scheduleSculpture() {
-  updatePrintSetup();
+  const validScale = updatePrintSetup();
   sculpture = null;
   sourcePreview = null;
   clearTimeout(buildTimeout);
   if (!current || loading) return;
+  if (!validScale) {
+    byId('model-dimensions').textContent = 'Set custom scale';
+    report(`Enter a scale from ${customScaleInput.min}% to ${customScaleInput.max}%.`, 'error');
+    updateButtons();
+    return;
+  }
   report('Building the sculpture…', 'busy');
   updateButtons();
   buildTimeout = setTimeout(buildSculpture, 95);
@@ -3412,7 +3449,7 @@ layersInput.addEventListener('input', () => {
   showSource = false;
   scheduleSculpture();
 });
-for (const input of [...styles, scaleInput, labelInput]) {
+for (const input of [...styles, scaleInput, customScaleInput, labelInput]) {
   input.addEventListener('input', () => {
     showSource = false;
     scheduleSculpture();
@@ -3480,6 +3517,7 @@ async function exportSculpture(format) {
   await new Promise((resolve) => setTimeout(resolve, 30));
   try {
     const mesh = generateImportedCarMesh(vehicle, { ...selected.spec, quality: 'export', separateParts: isThreeMF });
+    scalePrintMesh(mesh, selected.spec.scale);
     const label = entry ? `${title} | ${entry.shortCredit || entry.author} | CC BY 4.0 | Layerline` : `Layerline | ${title}`;
     const file = isThreeMF
       ? await getThreeMF(mesh.parts, {
@@ -3494,7 +3532,8 @@ async function exportSculpture(format) {
     const basename = title.normalize('NFKD').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase();
     anchor.href = url;
     const style = selected.spec.style === 'solid' ? '-solid' : '';
-    anchor.download = `${basename || 'car'}-${selected.spec.length}mm${style}.${format}`;
+    const length = Number((selected.spec.length * selected.spec.scale).toFixed(2));
+    anchor.download = `${basename || 'car'}-${length}mm${style}.${format}`;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
