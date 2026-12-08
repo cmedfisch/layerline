@@ -1,4 +1,8 @@
+import { buildBaseLabel, createBaseLabel } from './mesh-label.mjs';
+
 export const MAX_VEHICLE_FILE_BYTES = 32 * 1024 * 1024;
+export const MIN_SCULPTURE_LENGTH = 25;
+export const MAX_SCULPTURE_LENGTH = 600;
 const MAX_VEHICLE_TRIANGLES = 500_000;
 const MAX_SCULPTURE_TRIANGLES = 180_000;
 const IMPORT_AXES = ['x', 'y', 'z'];
@@ -450,6 +454,7 @@ function importedPartSurface(sculpture, part) {
       sculpture.quad(a, b, c, d, color);
       part.quad(a, b, c, d, color);
     },
+    contactFace: part.face,
     contactQuad: part.quad,
   };
 }
@@ -458,10 +463,12 @@ function cutPoint(x, y, z) {
   return [Math.fround(x), Math.fround(y), Math.fround(z)];
 }
 
-function importedBaseRow(x, base, halfLength, halfWidth, radius, profiles = []) {
+function importedBaseRow(x, base, halfLength, halfWidth, radius, apronDepth, profiles = []) {
   const corner = Math.max(0, Math.abs(x) - halfLength + radius);
   const edge = halfWidth - radius + Math.sqrt(Math.max(0, radius ** 2 - corner ** 2));
-  const columns = [-edge];
+  const front = -edge - apronDepth;
+  const apron = apronDepth > 0 && Math.abs(x) <= halfLength - radius;
+  const columns = apron ? [front, -halfWidth] : [front];
   const covered = new Set();
   for (const profile of profiles) {
     for (let i = 0; i < profile.length; i += 1) {
@@ -472,12 +479,13 @@ function importedBaseRow(x, base, halfLength, halfWidth, radius, profiles = []) 
   columns.push(edge);
   return {
     top: columns.map((y) => cutPoint(x, y, base)),
-    bottom: [cutPoint(x, -edge, 0), cutPoint(x, edge, 0)],
+    bottom: [cutPoint(x, front, 0), cutPoint(x, edge, 0)],
     covered,
+    apron,
   };
 }
 
-function connectImportedBase(surface, a, b, color, underFin) {
+function connectImportedBase(surface, a, b, color, underCar, writeContour) {
   function join(aRow, bRow, reverse) {
     let i = 0;
     let j = 0;
@@ -492,16 +500,18 @@ function connectImportedBase(surface, a, b, color, underFin) {
     }
   }
 
-  if (underFin) {
-    for (let i = 0; i < a.top.length - 1; i += 1) {
+  const skipApron = a.apron && b.apron ? 1 : 0;
+  if (underCar) {
+    for (let i = skipApron; i < a.top.length - 1; i += 1) {
       if (a.covered.has(i)) {
-        surface.contactQuad?.(a.top[i], b.top[i], b.top[i + 1], a.top[i + 1], color);
+        if (writeContour) writeContour(i);
+        else surface.contactQuad?.(a.top[i], b.top[i], b.top[i + 1], a.top[i + 1], color);
       } else {
         surface.quad(a.top[i], b.top[i], b.top[i + 1], a.top[i + 1], color);
       }
     }
   } else {
-    join(a.top, b.top, false);
+    join(a.top.slice(skipApron), b.top.slice(skipApron), false);
   }
   join(a.bottom, b.bottom, true);
   surface.quad(a.bottom[0], b.bottom[0], b.top[0], a.top[0], color);
@@ -533,10 +543,83 @@ function buildImportedFin(surface, profile, start, end, base, color) {
   surface.quad(aBottom.at(-1), aTop.at(-1), bTop.at(-1), bBottom.at(-1), color);
 }
 
-/** Slice observed mesh geometry into plate-mounted fins and return an STL-ready surface. */
+function solidReliefCoordinates(span, divisions) {
+  const inset = Math.min(.035, span * .001);
+  const sampledSpan = span - 2 * inset;
+  return [Math.fround(-span / 2), ...Array.from({ length: divisions + 1 }, (_, index) => (
+    Math.fround((index / divisions - .5) * sampledSpan)
+  )), Math.fround(span / 2)];
+}
+
+function sampleSolidReliefRow(segments, x, columns, cutoff, emptyLevel) {
+  const top = Array(columns.length).fill(-Infinity);
+  const intervals = columns.length - 3;
+  const step = (columns.at(-2) - columns[1]) / intervals;
+  for (const [y0, z0, y1, z1] of segments) {
+    const first = Math.max(1, 1 + Math.ceil((y0 - columns[1]) / step - 1e-5));
+    const last = Math.min(columns.length - 2, 1 + Math.floor((y1 - columns[1]) / step + 1e-5));
+    for (let index = first; index <= last; index += 1) {
+      const fraction = importedClamp((columns[index] - y0) / Math.max(1e-12, y1 - y0), 0, 1);
+      const z = y1 - y0 < 1e-12 ? Math.max(z0, z1) : z0 + fraction * (z1 - z0);
+      top[index] = Math.max(top[index], z);
+    }
+  }
+  return columns.map((y, index) => ({
+    x, y, level: Number.isFinite(top[index]) ? Math.max(.0001, Math.abs(top[index] - cutoff))
+      * (top[index] >= cutoff ? 1 : -1) : emptyLevel,
+  }));
+}
+
+function buildSolidReliefTriangle(vertices, base, wallHeight, baseSurface, carSurface, baseColor, bodyColor) {
+  const baseVertices = [];
+  const carVertices = [];
+  const boundary = [];
+  for (let i = 0; i < 3; i += 1) {
+    const a = vertices[(i + 2) % 3];
+    const b = vertices[i];
+    const aInside = a.level > 0;
+    const bInside = b.level > 0;
+    if (aInside !== bInside) {
+      // Always interpolate from the interior endpoint so adjacent triangles
+      // compute identical Float32 vertices on their shared edge.
+      const inner = aInside ? a : b;
+      const outer = aInside ? b : a;
+      const fraction = importedClamp(inner.level / (inner.level - outer.level), .02, .98);
+      const edge = {
+        x: inner.x + (outer.x - inner.x) * fraction,
+        y: inner.y + (outer.y - inner.y) * fraction,
+        level: 0,
+      };
+      carVertices.push(edge);
+      baseVertices.push(edge);
+      if (aInside) boundary[0] = edge;
+      else boundary[1] = edge;
+    }
+    (bInside ? carVertices : baseVertices).push(b);
+  }
+
+  const bottom = ({ x, y }) => cutPoint(x, y, base);
+  const top = ({ x, y, level }) => cutPoint(x, y, base + wallHeight + level);
+  for (let i = 1; i < baseVertices.length - 1; i += 1) {
+    baseSurface.face(bottom(baseVertices[0]), bottom(baseVertices[i]), bottom(baseVertices[i + 1]), baseColor);
+  }
+  for (let i = 1; i < carVertices.length - 1; i += 1) {
+    const [a, b, c] = [carVertices[0], carVertices[i], carVertices[i + 1]];
+    carSurface.face(top(a), top(b), top(c), bodyColor);
+    baseSurface.contactFace?.(bottom(a), bottom(b), bottom(c), baseColor);
+    carSurface.contactFace?.(bottom(a), bottom(c), bottom(b), bodyColor);
+  }
+  if (boundary.length > 0) {
+    const [a, b] = boundary;
+    carSurface.quad(bottom(a), bottom(b), top(b), top(a), bodyColor);
+  }
+}
+
+/** Form a grounded vehicle relief and a single print-ready plate. */
 export function generateImportedCarMesh(vehicle, options = {}) {
   if (!vehicle?.positions) throw new Error('Choose a vehicle mesh before generating a sculpture.');
-  const length = importedNumber(options.length, 88, 35, 300);
+  const solid = options.style === 'solid';
+  const length = importedNumber(options.length, 88, MIN_SCULPTURE_LENGTH, MAX_SCULPTURE_LENGTH);
   const count = Math.round(importedNumber(options.layerCount, 38, 8, Math.min(70, Math.floor(length / 1.42))));
   const pitch = length / count;
   const layerThickness = importedNumber(options.layerThickness, pitch * .48, .75, pitch * .75);
@@ -556,7 +639,10 @@ export function generateImportedCarMesh(vehicle, options = {}) {
   const halfLength = length * .583;
   const halfWidth = source.width / 2 + length * .052;
   const radius = Math.min(length * .055, halfWidth * .38);
-  const row = (x, bands) => importedBaseRow(x, baseThickness, halfLength, halfWidth, radius, bands);
+  const label = createBaseLabel(options.labelText, length);
+  const apronDepth = label?.depth ?? 0;
+  const apronRows = [];
+  const row = (x, bands) => importedBaseRow(x, baseThickness, halfLength, halfWidth, radius, apronDepth, bands);
   const cornerSteps = highQuality ? 9 : 5;
   const cornerRows = Array.from({ length: cornerSteps }, (_, index) => (
     halfLength - radius + radius * Math.sin((index / cornerSteps) * Math.PI / 2)
@@ -564,8 +650,9 @@ export function generateImportedCarMesh(vehicle, options = {}) {
   let last = row(-halfLength);
   capImportedBase(baseSurface, last, baseColor, false);
 
-  function nextRow(next, underFin = false) {
-    connectImportedBase(baseSurface, last, next, baseColor, underFin);
+  function nextRow(next, underCar = false, writeContour) {
+    connectImportedBase(baseSurface, last, next, baseColor, underCar, writeContour);
+    if (next.apron) apronRows.push(next.top[0][0]);
     last = next;
   }
   for (const x of [...cornerRows].reverse()) nextRow(row(-x));
@@ -573,30 +660,74 @@ export function generateImportedCarMesh(vehicle, options = {}) {
   const spacing = (length - layerThickness) / (count - 1);
   const widthResolution = length * (highQuality ? .0043 : .007);
   let segmentsAvailable = 2_500_000;
-  let layerCount = 0;
-  for (let i = 0; i < count; i += 1) {
-    const start = -length / 2 + i * spacing;
-    const end = start + layerThickness;
-    const plane = (start + end) / 2 + length * 1e-8;
-    const segments = vehicleCutSegments(source, plane, Math.min(100_000, segmentsAvailable));
+
+  function cutAt(plane) {
+    const segments = vehicleCutSegments(source, plane + length * 1e-8, Math.min(100_000, segmentsAvailable));
     segmentsAvailable -= segments.length;
-    const bands = vehicleSectionBands(segments, length);
-    if (bands.length === 0) continue;
-    const sampled = bands.flatMap((band) => sampleVehicleBand(
-      band, length, baseThickness, widthResolution, sinkDepth,
-    ));
-    if (sampled.length === 0) continue;
-    nextRow(row(start, sampled));
-    nextRow(row(end, sampled), true);
-    for (const profile of sampled) buildImportedFin(carSurface, profile, start, end, baseThickness, bodyColor);
-    layerCount += 1;
+    return segments;
   }
 
-  if (layerCount === 0) throw new Error('The source mesh did not produce any usable cross-sections.');
+  let layerCount = 0;
+  if (solid) {
+    // Use the uppermost source surface at each sampled XY point. Every
+    // visible point has solid material beneath it all the way to the plate.
+    const divisions = highQuality ? 176 : 104;
+    const xRows = solidReliefCoordinates(length, divisions);
+    const yColumns = solidReliefCoordinates(source.width,
+      importedClamp(Math.round(divisions * source.width / length), 16, 144));
+    const wallHeight = Math.max(.12, length * .0013);
+    const cutoff = wallHeight - Math.max(.14, length * .0016) + sinkDepth;
+    const emptyLevel = -Math.max(.25, length * .004);
+    let previous;
+    let hasRelief = false;
+    for (const [i, x] of xRows.entries()) {
+      const onBoundary = i === 0 || i === xRows.length - 1;
+      const current = sampleSolidReliefRow(onBoundary ? [] : cutAt(x), x, yColumns, cutoff, emptyLevel);
+      const next = row(x, [current]);
+      nextRow(next, !!previous, (column) => {
+        const j = column - (next.apron ? 2 : 1);
+        const a = previous[j];
+        const b = current[j];
+        const c = current[j + 1];
+        const d = previous[j + 1];
+        buildSolidReliefTriangle([a, b, c], baseThickness, wallHeight, baseSurface, carSurface, baseColor, bodyColor);
+        buildSolidReliefTriangle([a, c, d], baseThickness, wallHeight, baseSurface, carSurface, baseColor, bodyColor);
+      });
+      previous = current;
+      hasRelief ||= current.some(({ level }) => level > 0);
+    }
+    if (!hasRelief) throw new Error('The source mesh did not produce a usable relief. Check the orientation or sink depth.');
+  } else {
+    for (let i = 0; i < count; i += 1) {
+      const start = -length / 2 + i * spacing;
+      const end = start + layerThickness;
+      const bands = vehicleSectionBands(cutAt((start + end) / 2), length);
+      if (bands.length === 0) continue;
+      const sampled = bands.flatMap((band) => sampleVehicleBand(
+        band, length, baseThickness, widthResolution, sinkDepth,
+      ));
+      if (sampled.length === 0) continue;
+      nextRow(row(start, sampled));
+      nextRow(row(end, sampled), true);
+      for (const profile of sampled) buildImportedFin(carSurface, profile, start, end, baseThickness, bodyColor);
+      layerCount += 1;
+    }
+    if (layerCount === 0) throw new Error('The source mesh did not produce any usable cross-sections.');
+  }
+
   for (const x of [...cornerRows, halfLength]) nextRow(row(x));
   capImportedBase(baseSurface, last, baseColor, true);
+  if (label) {
+    const bounds = {
+      minX: apronRows[0], maxX: apronRows.at(-1), xRows: apronRows,
+      minY: Math.fround(-halfWidth - apronDepth), maxY: Math.fround(-halfWidth),
+    };
+    buildBaseLabel(label, bounds, baseThickness, baseSurface, carSurface, baseColor, bodyColor);
+  }
 
-  const sculpture = { ...surface.build(), layerCount, layerThickness, baseThickness, sinkDepth, maxSinkDepth };
+  const sculpture = {
+    ...surface.build(), layerCount, layerThickness: solid ? 0 : layerThickness, baseThickness, sinkDepth, maxSinkDepth,
+  };
   if (separateParts) {
     sculpture.parts = [{ name: 'Base', ...basePart.build() }, { name: 'Car', ...carPart.build() }];
   }
@@ -606,7 +737,7 @@ export function generateImportedCarMesh(vehicle, options = {}) {
 /** Use the same axes and scale to compare the uncut source in the 3D stage. */
 export function createSourcePreview(vehicle, options = {}) {
   if (!vehicle?.positions) throw new Error('Choose a vehicle mesh before viewing the source.');
-  const length = importedNumber(options.length, 88, 35, 300);
+  const length = importedNumber(options.length, 88, MIN_SCULPTURE_LENGTH, MAX_SCULPTURE_LENGTH);
   const baseThickness = importedNumber(options.baseThickness, length * .011, .75, length * .05);
   const { oriented: positions, width, height } = scaleVehicleToPlate(vehicle, options, length);
   const color = importedColor(options.color, IMPORT_BODY_COLOR);

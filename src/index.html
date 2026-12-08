@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#141820">
-  <meta name="description" content="Turn a car's 3D mesh into a layered sculpture and export it as a printable 3MF or STL.">
+  <meta name="description" content="Turn a car's 3D mesh into a print-ready sculpture with divided layers or a solid relief. Export 3MF or STL.">
   <title>Layerline | Car sculpture studio</title>
   <link rel="stylesheet" href="./style.css">
   <script src="./app.js" defer></script>
@@ -77,14 +77,46 @@
 
       <div class="settings-section">
         <h3>Print setup</h3>
-        <div class="slider-field">
+        <fieldset class="setup-field style-field" aria-describedby="sculpture-style-help">
+          <legend class="field-label">Sculpture style</legend>
+          <div class="style-options">
+            <label><input type="radio" name="sculpture-style" value="layered" checked><span>Divided layers</span></label>
+            <label><input type="radio" name="sculpture-style" value="solid"><span>Solid relief</span></label>
+          </div>
+          <p class="field-note" id="sculpture-style-help">Individual slices with gaps between them.</p>
+        </fieldset>
+        <div class="setup-field">
+          <div class="slider-label">
+            <label for="car-scale">Car scale</label>
+            <output id="scale-value" for="car-scale full-size-length" hidden></output>
+          </div>
+          <div class="select-wrap">
+            <select id="car-scale">
+              <option value="custom">Custom length</option>
+              <option value="12">1/12</option>
+              <option value="18">1/18</option>
+              <option value="24">1/24</option>
+              <option value="32">1/32</option>
+              <option value="33">1/33</option>
+              <option value="43">1/43</option>
+              <option value="64">1/64</option>
+              <option value="87">1/87</option>
+            </select>
+          </div>
+        </div>
+        <div class="setup-field" id="full-size-field" hidden>
+          <label class="field-label" for="full-size-length">Full-size car length (mm)</label>
+          <input class="text-input" id="full-size-length" type="number" min="1" step="any" inputmode="decimal" placeholder="e.g. 4291" aria-describedby="full-size-help">
+          <p class="field-note" id="full-size-help" aria-live="polite">Enter the real car’s bumper-to-bumper length.</p>
+        </div>
+        <div class="slider-field" id="custom-length-field">
           <div class="slider-label">
             <label for="length">Car length</label>
             <output id="length-value" for="length">88 mm</output>
           </div>
-          <input id="length" type="range" min="60" max="220" value="88" step="1">
+          <input id="length" type="range" min="35" max="300" value="88" step="1">
         </div>
-        <div class="slider-field">
+        <div class="slider-field" id="layer-count-field">
           <div class="slider-label">
             <label for="layer-count">Target layers</label>
             <output id="layer-count-value" for="layer-count">46</output>
@@ -97,6 +129,11 @@
             <output id="sink-depth-value" for="sink-depth">0 mm</output>
           </div>
           <input id="sink-depth" type="range" min="0" max="12" value="0" step="0.25">
+        </div>
+        <div class="setup-field">
+          <label class="field-label" for="base-text">Base text <span class="field-optional">(optional)</span></label>
+          <input class="text-input" id="base-text" type="text" maxlength="24" placeholder="e.g. 911 Turbo RWB" aria-describedby="base-text-help">
+          <p class="field-note" id="base-text-help">Raised lettering along the base, in the car color.</p>
         </div>
       </div>
 

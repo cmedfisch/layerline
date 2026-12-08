@@ -417,7 +417,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   font-weight: 630;
 }
 
-.select-wrap select {
+.select-wrap select, .text-input {
   appearance: none;
   width: 100%;
   min-width: 0;
@@ -430,6 +430,40 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   line-height: 1.35;
   text-overflow: ellipsis;
 }
+
+.text-input { margin-top: 6px; padding-inline: 10px; }
+.text-input::placeholder { color: var(--muted); }
+.text-input[aria-invalid="true"] { border-color: var(--error); }
+.field-optional { color: var(--muted); font-size: 11px; font-weight: 500; }
+.setup-field { margin-top: 12px; }
+.style-field { min-width: 0; padding: 0; margin-inline: 0; border: 0; }
+.style-field legend { padding: 0; }
+.style-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 6px;
+  padding: 3px;
+  border: 1px solid var(--control-border);
+  border-radius: 7px;
+  background: var(--inset);
+}
+.style-options label { position: relative; min-width: 0; cursor: pointer; }
+.style-options input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; }
+.style-options span {
+  display: grid;
+  place-items: center;
+  min-height: 33px;
+  height: 100%;
+  padding: 4px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 650;
+  text-align: center;
+}
+.style-options input:checked + span { color: var(--accent-ink); background: var(--accent); }
+.style-options input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: -2px; }
+.style-options label:hover input:not(:checked) + span { background: var(--accent-surface); }
 
 .field-note {
   margin-top: 8px;
@@ -747,7 +781,8 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 
 @media (pointer: coarse) {
   .mouse-icon, .mouse-help { display: none; }
-  .select-wrap select { min-height: 44px; font-size: 16px; }
+  .select-wrap select, .text-input { min-height: 44px; font-size: 16px; }
+  .style-options span { min-height: 40px; }
   .view-options button { min-height: 36px; }
 }
 
@@ -758,4 +793,5 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
     outline-offset: -3px;
   }
   .slider-field input { appearance: auto; }
+  .style-options input:checked + span { border: 2px solid Highlight; }
 }

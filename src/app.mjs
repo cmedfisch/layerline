@@ -1,14 +1,25 @@
 import { MESH_LIBRARY } from './mesh-library.mjs';
 import { createStage } from './renderer.mjs';
-import { MAX_VEHICLE_FILE_BYTES, parseVehicleMesh, generateImportedCarMesh, createSourcePreview } from './mesh-import.mjs';
+import { MIN_SCULPTURE_LENGTH, MAX_SCULPTURE_LENGTH, MAX_VEHICLE_FILE_BYTES, parseVehicleMesh, generateImportedCarMesh, createSourcePreview } from './mesh-import.mjs';
 import { parseVehicleGLB } from './mesh-glb.mjs';
 import { decodeLibraryMesh, getBinarySTL } from './mesh-codec.mjs';
 import { getThreeMF } from './mesh-3mf.mjs';
 
 const byId = (id) => document.getElementById(id);
 const formatMeasure = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
+const formatCarLength = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+const exampleLengths = new Map([
+  ['porsche-930', 4291],
+  ['bmw-m3-e30', 4345],
+  ['honda-civic-eg6', 4070],
+  ['tesla-model-3-2024', 4720],
+]);
 const meshStatus = byId('mesh-status');
 const canvas = byId('car-canvas');
+const styles = [...document.querySelectorAll('[name="sculpture-style"]')];
+const scaleInput = byId('car-scale');
+const fullSizeInput = byId('full-size-length');
+const labelInput = byId('base-text');
 const layersInput = byId('layer-count');
 const lengthInput = byId('length');
 const sinkDepthInput = byId('sink-depth');
@@ -35,6 +46,7 @@ let buildTimeout;
 let exporting = false;
 let loading = false;
 let hasCustomCarColor = false;
+let requestedLayerCount = Number(layersInput.value);
 const builtInMeshes = new Map();
 
 function report(message, state) {
@@ -45,12 +57,48 @@ function report(message, state) {
 function updateButtons() {
   exportButton.disabled = !sculpture || exporting || loading;
   exportThreeMFButton.disabled = exportButton.disabled;
-  sourceButton.disabled = !stage || !current || loading;
+  sourceButton.disabled = !stage || !current || loading || Boolean(getPrintSetup().error);
 }
 
-function updateRangeLabels() {
-  const length = Number(lengthInput.value);
+function getPrintSetup() {
+  const style = styles.find((input) => input.checked).value;
+  const isCustom = scaleInput.value === 'custom';
+  const length = isCustom ? Number(lengthInput.value) : fullSizeInput.valueAsNumber / Number(scaleInput.value);
+  const hasFullSize = Number.isFinite(length) && length > 0;
+  const inRange = length >= MIN_SCULPTURE_LENGTH && length <= MAX_SCULPTURE_LENGTH;
+  let error = '';
+  if (!hasFullSize) error = 'Enter the real car’s bumper-to-bumper length in millimeters.';
+  else if (!inRange) {
+    const result = formatCarLength.format(length);
+    error = `This scale makes a ${result} mm car. Choose a scale that gives a car length of ${MIN_SCULPTURE_LENGTH} to ${MAX_SCULPTURE_LENGTH} mm.`;
+  }
+  return { style, isCustom, length, error };
+}
+
+function updatePrintSetup() {
+  const { style, isCustom, length, error } = getPrintSetup();
+  const solid = style === 'solid';
+  byId('layer-count-field').hidden = solid;
+  byId('sculpture-style-help').textContent = solid
+    ? 'A continuous car silhouette rising from the base.'
+    : 'Individual slices with gaps between them.';
+  byId('custom-length-field').hidden = !isCustom;
+  byId('full-size-field').hidden = isCustom;
+  const scaleReadout = byId('scale-value');
+  scaleReadout.hidden = isCustom || Boolean(error);
+  scaleReadout.value = scaleReadout.hidden ? '' : `${formatCarLength.format(length)} mm · ${formatCarLength.format(length / 25.4)} in`;
+  const fullSizeHelp = byId('full-size-help');
+  fullSizeHelp.dataset.state = error && fullSizeInput.value ? 'error' : '';
+  fullSizeHelp.textContent = error || 'Bumper-to-bumper length of the real car.';
+  fullSizeInput.setAttribute('aria-invalid', String(Boolean(error && fullSizeInput.value)));
+  updateRangeLabels(error ? Number(lengthInput.value) : length);
+  return error;
+}
+
+function updateRangeLabels(length) {
   layersInput.max = String(Math.min(64, Math.floor(length / 1.42)));
+  layersInput.min = String(Math.min(18, Number(layersInput.max)));
+  layersInput.value = String(Math.min(requestedLayerCount, Number(layersInput.max)));
   for (const input of [lengthInput, layersInput, sinkDepthInput]) {
     const span = Number(input.max) - Number(input.min);
     const progress = span > 0 ? (Number(input.value) - Number(input.min)) / span : 0;
@@ -60,8 +108,11 @@ function updateRangeLabels() {
 }
 
 function optionsForMesh(quality = 'preview') {
+  const setup = getPrintSetup();
   return {
-    length: Number(lengthInput.value),
+    length: setup.error ? Number(lengthInput.value) : setup.length,
+    style: setup.style,
+    labelText: labelInput.value.trim(),
     layerCount: Number(layersInput.value),
     sinkDepth: Number(sinkDepthInput.value),
     lengthAxis: lengthAxis.value,
@@ -77,7 +128,8 @@ function optionsForMesh(quality = 'preview') {
 function syncPreviewMode() {
   sourceButton.textContent = showSource ? 'Show sculpture' : 'Show source mesh';
   sourceButton.setAttribute('aria-pressed', String(showSource));
-  const caption = showSource ? 'Source mesh' : 'Layered sculpture';
+  const style = getPrintSetup().style;
+  const caption = showSource ? 'Source mesh' : style === 'solid' ? 'Solid relief' : 'Layered sculpture';
   byId('car-type').textContent = caption;
   canvas.setAttribute('aria-label', `${caption} of ${current?.title || 'the selected car'}`);
 }
@@ -102,13 +154,14 @@ function buildSculpture() {
     sinkDepthInput.value = String(mesh.sinkDepth);
     sinkDepthInput.disabled = mesh.maxSinkDepth === 0;
     spec.sinkDepth = mesh.sinkDepth;
-    updateRangeLabels();
+    updateRangeLabels(spec.length);
     sculpture = { mesh, spec, current };
     byId('model-dimensions').textContent = mesh.bounds.max
       .map((value, axis) => formatMeasure.format(value - mesh.bounds.min[axis]))
       .join(' × ') + ' mm';
     const thickness = formatMeasure.format(mesh.layerThickness);
-    report(stage ? `${mesh.layerCount} layers, ${thickness} mm thick` : 'STL ready. Preview unavailable.', 'ready');
+    const description = spec.style === 'solid' ? 'Solid relief ready' : `${mesh.layerCount} layers, ${thickness} mm thick`;
+    report(stage ? description : 'Export ready. Preview unavailable.', 'ready');
     showStageMesh();
   } catch (error) {
     sculpture = null;
@@ -119,12 +172,24 @@ function buildSculpture() {
 }
 
 function scheduleSculpture() {
-  updateRangeLabels();
+  const scaleError = updatePrintSetup();
   sculpture = null;
   sourcePreview = null;
   clearTimeout(buildTimeout);
   if (!current || loading) return;
-  report('Slicing the mesh…', 'busy');
+  if (scaleError) {
+    byId('model-dimensions').textContent = 'Set car length';
+    showSource = true;
+    try {
+      showStageMesh();
+      report(scaleError, 'error');
+    } catch (error) {
+      report(error.message, 'error');
+    }
+    updateButtons();
+    return;
+  }
+  report('Building the sculpture…', 'busy');
   updateButtons();
   buildTimeout = setTimeout(buildSculpture, 95);
 }
@@ -144,7 +209,7 @@ function showCurrentAttribution() {
   credit.replaceChildren();
   if (entry) {
     credit.append('Mesh by ', creditLink(entry.author, entry.url), ' · ',
-      creditLink('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'), ' · Sliced and scaled');
+      creditLink('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'), ' · Adapted and scaled');
   } else {
     credit.textContent = 'Imported from this device';
   }
@@ -170,6 +235,7 @@ function loadFinished(ticket, model) {
   if (ticket !== activeRequest) return;
   loading = false;
   current = model;
+  fullSizeInput.value = exampleLengths.get(model.entry?.id) ?? '';
   if (!hasCustomCarColor) carColorInput.value = model.entry?.color || '#94a3b3';
   sculpture = null;
   sourcePreview = null;
@@ -251,8 +317,19 @@ try {
 for (const button of views) button.addEventListener('click', () => stage?.setView(button.dataset.view));
 byId('reset-view').addEventListener('click', () => stage?.setView('perspective'));
 
-for (const input of [lengthInput, layersInput, flipLength, flipUp]) {
+for (const input of [lengthInput, flipLength, flipUp]) {
   input.addEventListener('input', scheduleSculpture);
+}
+layersInput.addEventListener('input', () => {
+  requestedLayerCount = Number(layersInput.value);
+  showSource = false;
+  scheduleSculpture();
+});
+for (const input of [...styles, scaleInput, fullSizeInput, labelInput]) {
+  input.addEventListener('input', () => {
+    showSource = false;
+    scheduleSculpture();
+  });
 }
 sinkDepthInput.addEventListener('input', () => {
   showSource = false;
@@ -316,20 +393,22 @@ async function exportSculpture(format) {
   await new Promise((resolve) => setTimeout(resolve, 30));
   try {
     const mesh = generateImportedCarMesh(vehicle, { ...selected.spec, quality: 'export', separateParts: isThreeMF });
-    const label = entry ? `${title} | ${entry.shortCredit || entry.author} | CC BY 4.0 | Sliced` : `Layerline | ${title}`;
+    const label = entry ? `${title} | ${entry.shortCredit || entry.author} | CC BY 4.0 | Layerline` : `Layerline | ${title}`;
     const file = isThreeMF
       ? await getThreeMF(mesh.parts, {
         title,
         baseColor: selected.spec.baseColor,
         carColor: selected.spec.color,
-        credit: entry ? `Source mesh by ${entry.author}, CC BY 4.0 (${entry.url}). Sliced and scaled in Layerline.` : '',
+        credit: entry ? `Source mesh by ${entry.author}, CC BY 4.0 (${entry.url}). Adapted and scaled in Layerline.` : '',
       })
       : new Blob([getBinarySTL(mesh, label)], { type: 'model/stl' });
     const url = URL.createObjectURL(file);
     const anchor = document.createElement('a');
     const basename = title.normalize('NFKD').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase();
     anchor.href = url;
-    anchor.download = `${basename || 'car'}-${selected.spec.length}mm.${format}`;
+    const length = Number(selected.spec.length.toFixed(2));
+    const style = selected.spec.style === 'solid' ? '-solid' : '';
+    anchor.download = `${basename || 'car'}-${length}mm${style}.${format}`;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
@@ -346,5 +425,5 @@ async function exportSculpture(format) {
 exportButton.addEventListener('click', () => exportSculpture('stl'));
 exportThreeMFButton.addEventListener('click', () => exportSculpture('3mf'));
 
-updateRangeLabels();
+updatePrintSetup();
 setupExamples();
