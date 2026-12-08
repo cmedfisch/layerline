@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { decodeLibraryMesh } from '../src/mesh-codec.mjs';
-import { createSourcePreview, generateImportedCarMesh } from '../src/mesh-import.mjs';
+import { createSourcePreview, generateImportedCarMesh, scalePrintMesh } from '../src/mesh-import.mjs';
 import { MESH_LIBRARY } from '../src/mesh-library.mjs';
 
 function vertexKeys(positions, offset) {
@@ -86,5 +86,23 @@ test('raised labels remain attached at small and large diecast scales', async ()
     assertClosedAndGrounded(car, foundation);
     const baseTop = contactTriangles(base, foundation);
     for (const footprint of contactTriangles(car, foundation)) assert.ok(baseTop.has(footprint));
+  }
+});
+
+test('custom sizing scales every surface by one factor, including 3MF parts', async () => {
+  const entry = MESH_LIBRARY[0];
+  const vehicle = await decodeLibraryMesh(entry);
+  const options = { ...entry.axes, length: 77.04, layerCount: 46, sinkDepth: 3, labelText: '911', separateParts: true };
+  for (const style of ['layered', 'solid']) {
+    const input = generateImportedCarMesh(vehicle, { ...options, style });
+    const originalSurfaces = [input, ...input.parts].map(({ positions, bounds }) => ({ positions: positions.slice(), bounds: { ...bounds } }));
+    const factor = 1.5;
+    const scaled = scalePrintMesh(input, factor);
+    for (const [index, surface] of [scaled, ...scaled.parts].entries()) {
+      const reference = originalSurfaces[index];
+      assert.deepEqual(surface.positions, reference.positions.map((value) => value * factor));
+      assert.deepEqual(surface.bounds.min, reference.bounds.min.map((value) => value * factor));
+      assert.deepEqual(surface.bounds.max, reference.bounds.max.map((value) => value * factor));
+    }
   }
 });

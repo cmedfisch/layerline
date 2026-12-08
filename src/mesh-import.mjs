@@ -3,6 +3,7 @@ import { buildBaseLabel, createBaseLabel } from './mesh-label.mjs';
 export const MAX_VEHICLE_FILE_BYTES = 32 * 1024 * 1024;
 export const MIN_SCULPTURE_LENGTH = 25;
 export const MAX_SCULPTURE_LENGTH = 600;
+export const SCULPTURE_PLATE_LENGTH_RATIO = 1.166;
 const MAX_VEHICLE_TRIANGLES = 500_000;
 const MAX_SCULPTURE_TRIANGLES = 180_000;
 const IMPORT_AXES = ['x', 'y', 'z'];
@@ -636,7 +637,7 @@ export function generateImportedCarMesh(vehicle, options = {}) {
   const baseSurface = importedPartSurface(surface, basePart);
   const carSurface = importedPartSurface(surface, carPart);
   const highQuality = options.quality === 'export';
-  const halfLength = length * .583;
+  const halfLength = length * SCULPTURE_PLATE_LENGTH_RATIO / 2;
   const halfWidth = source.width / 2 + length * .052;
   const radius = Math.min(length * .055, halfWidth * .38);
   const label = createBaseLabel(options.labelText, length);
@@ -732,6 +733,17 @@ export function generateImportedCarMesh(vehicle, options = {}) {
     sculpture.parts = [{ name: 'Base', ...basePart.build() }, { name: 'Car', ...carPart.build() }];
   }
   return sculpture;
+}
+
+/** Apply the same scale about the print origin to the mesh and its material parts. */
+export function scalePrintMesh(mesh, scale) {
+  if (scale === 1) return mesh;
+  for (const { positions, bounds } of [mesh, ...(mesh.parts ?? [])]) {
+    for (let i = 0; i < positions.length; i += 1) positions[i] *= scale;
+    bounds.min = bounds.min.map((value) => value * scale);
+    bounds.max = bounds.max.map((value) => value * scale);
+  }
+  return mesh;
 }
 
 /** Use the same axes and scale to compare the uncut source in the 3D stage. */

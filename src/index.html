@@ -87,22 +87,22 @@
         </fieldset>
         <div class="setup-field">
           <div class="slider-label">
-            <label for="car-scale">Diecast size</label>
-            <output id="scale-value" for="car-scale"></output>
+            <label for="car-scale">Size</label>
+            <output id="scale-value" for="car-scale model-scale"></output>
           </div>
           <div class="select-wrap">
-            <select id="car-scale" aria-describedby="diecast-size-help">
-              <option value="12" data-length="305">1/12</option>
-              <option value="18" data-length="250">1/18</option>
-              <option value="24" data-length="180">1/24</option>
-              <option value="32" data-length="140">1/32</option>
-              <option value="33" data-length="135">1/33</option>
-              <option value="43" data-length="100">1/43</option>
-              <option value="64" data-length="76" selected>1/64 · Hot Wheels size</option>
-              <option value="87" data-length="50">1/87</option>
+            <select id="car-scale" aria-describedby="size-help">
+              <option value="default" selected>Default</option>
+              <option value="hot-wheels">Hot Wheels</option>
+              <option value="custom">Custom</option>
             </select>
           </div>
-          <p class="field-note" id="diecast-size-help">Typical diecast length for the car. Print size includes the base.</p>
+          <p class="field-note" id="size-help">Default matches the original Porsche print length. Print size includes the base.</p>
+        </div>
+        <div class="setup-field" id="custom-scale-field" hidden>
+          <label class="field-label" for="model-scale">Scale (%)</label>
+          <input class="text-input" id="model-scale" type="number" min="1" max="1000" step="any" inputmode="decimal" value="100" required aria-describedby="model-scale-help">
+          <p class="field-note" id="model-scale-help">100% is Default. The car, base, and lettering scale together.</p>
         </div>
         <div class="slider-field" id="layer-count-field">
           <div class="slider-label">

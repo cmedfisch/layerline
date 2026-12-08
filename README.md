@@ -2,7 +2,7 @@
 
 Layerline turns a 3D car mesh into a sculpture you can 3D print. Choose divided layers or a solid relief, size the car, and add raised lettering to the base.
 
-![Layerline previewing a 1/43 Porsche 911 solid relief with raised lettering](docs/screenshots/layerline-relief.png)
+![Layerline previewing a Porsche 911 solid relief with raised lettering](docs/screenshots/layerline-relief.png)
 
 ## Run it
 
@@ -25,7 +25,7 @@ Open the app at [http://127.0.0.1:8000](http://127.0.0.1:8000).
 1. Choose **Import a car mesh** and open an STL, OBJ, or uncompressed GLB. You can also start with any of the four built-in examples.
 2. Review the preview and use **Mesh orientation** if the imported car needs to be turned or flipped.
 3. Choose **Divided layers** for individual fins or **Solid relief** for a continuous model. Use **Sink into base** to set how much of the car is visible above the plate.
-4. Choose a **Diecast size**. The default is 1/64 at 76 mm, about 3 inches. The same preset sizes apply to imports and examples. Check **Print size** for the full dimensions including the base.
+4. Choose **Default**, **Hot Wheels**, or **Custom** under **Size**. Check **Print size** for the overall dimensions including the base.
 5. Enter up to 24 characters in **Base text** for raised lettering along the near edge. The letters use the car color. Short labels work best on smaller prints.
 6. Set **Base color** and **Car color**, then choose an export format.
 
@@ -33,20 +33,11 @@ Import supports files up to 32 MB with up to 500,000 triangles. Start with a mes
 
 ![Layerline showing divided layers on an imported BMW mesh](docs/screenshots/layerline-import.png)
 
-## Diecast sizes
+## Sizes
 
-Each preset sets a fixed car length based on a typical diecast model. Actual collectible dimensions vary by car and brand. [Mattel 1/64 example](https://creations.mattel.com/products/hot-wheels-rc-164-scale-nissan-skyline-r32-vehicle-jgd10) · [Majorette 1/64 examples](https://www.majorette.com/majorette_en/categories/model-vehicles/cars/limited-edition-10-6-assorted-212054034-en.html) · [Jada 1/32 examples](https://shop.jadatoys.de/jada_en/categories/model-cars/fast-furious/fast-furious-twin-pack-1-32-wave-31-253202016-en.html) · [Maisto 1/18 example](https://www.maisto.com/mustanggtd.html)
-
-| Preset | Car length |
-| --- | ---: |
-| 1/12 | 305 mm |
-| 1/18 | 250 mm |
-| 1/24 | 180 mm |
-| 1/32 | 140 mm |
-| 1/33 | 135 mm |
-| 1/43 | 100 mm |
-| 1/64 | 76 mm |
-| 1/87 | 50 mm |
+- **Default** matches the original Porsche reference print length of 89.83 mm including the base. Width and height follow the car mesh and the print setup.
+- **Hot Wheels** sets the car's nominal length to 76 mm, about 3 inches.
+- **Custom** uses a percentage of Default. A single factor scales length, width, and height, including the base and any raised lettering.
 
 ## Export for printing
 

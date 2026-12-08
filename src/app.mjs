@@ -1,17 +1,21 @@
 import { MESH_LIBRARY } from './mesh-library.mjs';
 import { createStage } from './renderer.mjs';
-import { MAX_VEHICLE_FILE_BYTES, parseVehicleMesh, generateImportedCarMesh, createSourcePreview } from './mesh-import.mjs';
+import { MAX_VEHICLE_FILE_BYTES, SCULPTURE_PLATE_LENGTH_RATIO, parseVehicleMesh, generateImportedCarMesh, scalePrintMesh, createSourcePreview } from './mesh-import.mjs';
 import { parseVehicleGLB } from './mesh-glb.mjs';
 import { decodeLibraryMesh, getBinarySTL } from './mesh-codec.mjs';
 import { getThreeMF } from './mesh-3mf.mjs';
 
 const byId = (id) => document.getElementById(id);
 const formatMeasure = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
-const formatInches = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+const formatSize = new Intl.NumberFormat('en', { maximumFractionDigits: 2 });
+// The original 3MF has a 235 mm plate with a uniform 0.382260202 print transform.
+const referenceCarLength = (235 * .382260202) / SCULPTURE_PLATE_LENGTH_RATIO;
+const hotWheelsLength = 76;
 const meshStatus = byId('mesh-status');
 const canvas = byId('car-canvas');
 const styles = [...document.querySelectorAll('[name="sculpture-style"]')];
 const scaleInput = byId('car-scale');
+const customScaleInput = byId('model-scale');
 const labelInput = byId('base-text');
 const layersInput = byId('layer-count');
 const sinkDepthInput = byId('sink-depth');
@@ -49,34 +53,44 @@ function report(message, state) {
 function updateButtons() {
   exportButton.disabled = !sculpture || exporting || loading;
   exportThreeMFButton.disabled = exportButton.disabled;
-  sourceButton.disabled = !stage || !current || loading;
+  sourceButton.disabled = !stage || !current || loading || !Number.isFinite(getPrintSetup().scale);
 }
 
 function getPrintSetup() {
   const style = styles.find((input) => input.checked).value;
-  const length = Number(scaleInput.selectedOptions[0].dataset.length);
-  return { style, length };
+  let scale = 1;
+  if (scaleInput.value === 'hot-wheels') scale = hotWheelsLength / referenceCarLength;
+  if (scaleInput.value === 'custom') {
+    scale = customScaleInput.validity.valid ? customScaleInput.valueAsNumber / 100 : NaN;
+  }
+  return { style, length: referenceCarLength, scale };
 }
 
 function updatePrintSetup() {
-  const { style, length } = getPrintSetup();
+  const { style, length, scale } = getPrintSetup();
   const solid = style === 'solid';
   byId('layer-count-field').hidden = solid;
   byId('sculpture-style-help').textContent = solid
     ? 'A continuous car silhouette rising from the base.'
     : 'Individual slices with gaps between them.';
-  byId('scale-value').value = `${length} mm · ${formatInches.format(length / 25.4)} in`;
-  updateRangeLabels(length);
+  const isCustom = scaleInput.value === 'custom';
+  const valid = Number.isFinite(scale);
+  byId('custom-scale-field').hidden = !isCustom;
+  customScaleInput.setAttribute('aria-invalid', String(!valid));
+  const scaledLength = length * scale;
+  byId('scale-value').value = valid ? `${formatSize.format(scaledLength)} mm · ${formatSize.format(scaledLength / 25.4)} in` : '';
+  if (valid) updateRangeLabels(length, scale);
+  return valid;
 }
 
-function updateRangeLabels(length) {
+function updateRangeLabels(length, scale) {
   layersInput.max = String(Math.min(64, Math.floor(length / 1.42)));
   layersInput.value = String(Math.min(requestedLayerCount, Number(layersInput.max)));
   for (const input of [layersInput, sinkDepthInput]) {
     const span = Number(input.max) - Number(input.min);
     const progress = span > 0 ? (Number(input.value) - Number(input.min)) / span : 0;
     input.style.setProperty('--range-fill', `${(100 * progress).toFixed(2)}%`);
-    byId(`${input.id}-value`).value = input === layersInput ? input.value : `${input.value} mm`;
+    byId(`${input.id}-value`).value = input === layersInput ? input.value : `${formatSize.format(Number(input.value) * scale)} mm`;
   }
 }
 
@@ -109,7 +123,10 @@ function showStageMesh() {
   syncPreviewMode();
   if (!stage || !current) return;
   if (showSource) {
-    sourcePreview ||= createSourcePreview(current.vehicle, optionsForMesh());
+    if (!sourcePreview) {
+      const spec = optionsForMesh();
+      sourcePreview = scalePrintMesh(createSourcePreview(current.vehicle, spec), spec.scale);
+    }
     stage.setMesh(sourcePreview);
   } else if (sculpture) {
     stage.setMesh(sculpture.mesh);
@@ -125,12 +142,13 @@ function buildSculpture() {
     sinkDepthInput.value = String(mesh.sinkDepth);
     sinkDepthInput.disabled = mesh.maxSinkDepth === 0;
     spec.sinkDepth = mesh.sinkDepth;
-    updateRangeLabels(spec.length);
+    updateRangeLabels(spec.length, spec.scale);
+    scalePrintMesh(mesh, spec.scale);
     sculpture = { mesh, spec, current };
     byId('model-dimensions').textContent = mesh.bounds.max
       .map((value, axis) => formatMeasure.format(value - mesh.bounds.min[axis]))
       .join(' × ') + ' mm';
-    const thickness = formatMeasure.format(mesh.layerThickness);
+    const thickness = formatSize.format(mesh.layerThickness * spec.scale);
     const description = spec.style === 'solid' ? 'Solid relief ready' : `${mesh.layerCount} layers, ${thickness} mm thick`;
     report(stage ? description : 'Export ready. Preview unavailable.', 'ready');
     showStageMesh();
@@ -143,11 +161,17 @@ function buildSculpture() {
 }
 
 function scheduleSculpture() {
-  updatePrintSetup();
+  const validScale = updatePrintSetup();
   sculpture = null;
   sourcePreview = null;
   clearTimeout(buildTimeout);
   if (!current || loading) return;
+  if (!validScale) {
+    byId('model-dimensions').textContent = 'Set custom scale';
+    report(`Enter a scale from ${customScaleInput.min}% to ${customScaleInput.max}%.`, 'error');
+    updateButtons();
+    return;
+  }
   report('Building the sculpture…', 'busy');
   updateButtons();
   buildTimeout = setTimeout(buildSculpture, 95);
@@ -283,7 +307,7 @@ layersInput.addEventListener('input', () => {
   showSource = false;
   scheduleSculpture();
 });
-for (const input of [...styles, scaleInput, labelInput]) {
+for (const input of [...styles, scaleInput, customScaleInput, labelInput]) {
   input.addEventListener('input', () => {
     showSource = false;
     scheduleSculpture();
@@ -351,6 +375,7 @@ async function exportSculpture(format) {
   await new Promise((resolve) => setTimeout(resolve, 30));
   try {
     const mesh = generateImportedCarMesh(vehicle, { ...selected.spec, quality: 'export', separateParts: isThreeMF });
+    scalePrintMesh(mesh, selected.spec.scale);
     const label = entry ? `${title} | ${entry.shortCredit || entry.author} | CC BY 4.0 | Layerline` : `Layerline | ${title}`;
     const file = isThreeMF
       ? await getThreeMF(mesh.parts, {
@@ -365,7 +390,8 @@ async function exportSculpture(format) {
     const basename = title.normalize('NFKD').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase();
     anchor.href = url;
     const style = selected.spec.style === 'solid' ? '-solid' : '';
-    anchor.download = `${basename || 'car'}-${selected.spec.length}mm${style}.${format}`;
+    const length = Number((selected.spec.length * selected.spec.scale).toFixed(2));
+    anchor.download = `${basename || 'car'}-${length}mm${style}.${format}`;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
